@@ -2280,9 +2280,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@theafterlife/obituary-service@workspace:.":
+"@thehereafter/obituary-service@workspace:.":
   version: 0.0.0-use.local
-  resolution: "@theafterlife/obituary-service@workspace:."
+  resolution: "@thehereafter/obituary-service@workspace:."
   dependencies:
     "@biomejs/biome": "npm:^1.9.4"
     "@langchain/core": "npm:^1.0.2"
@@ -2343,6 +2343,7 @@ __metadata:
     langchain: "npm:^1.0.2"
     luxon: "npm:^3.6.1"
     mailgun.js: "npm:^12.0.3"
+    momen: "npm:^0.0.1-security"
     moment: "npm:^2.30.1"
     natural: "npm:^8.1.0"
     nestjs-pino: "npm:^4.4.0"
@@ -9410,6 +9411,13 @@ __metadata:
   bin:
     mkdirp: bin/cmd.js
   checksum: 10c0/e2e2be789218807b58abced04e7b49851d9e46e88a2f9539242cc8a92c9b5c3a0b9bab360bd3014e02a140fc4fbc58e31176c408b493f8a2a6f4986bd7527b01
+  languageName: node
+  linkType: hard
+
+"momen@npm:^0.0.1-security":
+  version: 0.0.1-security
+  resolution: "momen@npm:0.0.1-security"
+  checksum: 10c0/e0ff93a92692872a55bbd596a38ce77091129c0101ceae895de4706a6610fff5f6e5047a0d8a2dbbda02910f35c7682ae6916d655a1aa2a07d3f75122e795642
   languageName: node
   linkType: hard
 

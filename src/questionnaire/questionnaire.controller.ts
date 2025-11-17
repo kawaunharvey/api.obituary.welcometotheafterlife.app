@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  UnauthorizedException,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -21,6 +22,7 @@ import {
   GenerateFollowUpDto,
   SkipQuestionDto,
   StartQuestionnaireDto,
+  StartSessionWithBasicsDto,
 } from "./questionnaire.dto";
 import { QuestionnaireService } from "./questionnaire.service";
 
@@ -55,9 +57,41 @@ export class QuestionnaireController {
   async startQuestionnaire(@Body() dto: StartQuestionnaireDto) {
     // Use client ID as fallback user identifier for server-to-server calls
     const userId = dto.userId;
+    console.log("Starting questionnaire for user:", userId);
     return await this.questionnaireService.startQuestionnaire({
       ...dto,
       userId,
+    });
+  }
+
+  /**
+   * POST /questionnaire/start-with-basics
+   * Start a new questionnaire session with basic information pre-filled
+   */
+  @Post("start-with-basics")
+  @HttpCode(HttpStatus.CREATED)
+  @Scopes("questionnaire:write")
+  @ApiOperation({
+    summary: "Start questionnaire with basic info",
+    description:
+      "Start a new questionnaire session with deceased person's basic information pre-filled",
+  })
+  @ApiResponse({
+    status: 201,
+    description: "Questionnaire session started successfully with basic info",
+  })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiResponse({ status: 403, description: "Insufficient permissions" })
+  async startSessionWithBasics(@Body() dto: StartSessionWithBasicsDto) {
+    const userId = dto.userId;
+    if (!userId) {
+      throw new UnauthorizedException(
+        "User ID is required to start session with basics",
+      );
+    }
+    return await this.questionnaireService.startSessionWithBasics({
+      ...dto,
+      userId: dto.userId,
     });
   }
 

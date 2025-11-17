@@ -1,33 +1,12 @@
 export const seedQuestions = [
-  // Biographical - Essential Information (REQUIRED FIRST TWO QUESTIONS)
   {
-    text: "What is the full name of the person being remembered?",
+    text: "What places shaped their life? Share where they were born, where they grew up, and any cities or communities they called home.",
     category: "biographical",
-    type: "name",
+    type: "locations",
     source: "seed",
-    priority: 100,
+    priority: 98,
     isActive: true,
-    tags: ["required", "basic"],
-  },
-  {
-    text: "When were they born and when did they pass?",
-    category: "biographical",
-    type: "dob_dod",
-    source: "seed",
-    priority: 99,
-    isActive: true,
-    tags: ["required", "basic", "dates"],
-  },
-
-  // Other seed questions (questions 3-4 will be randomly selected from these)
-  {
-    text: "Where did they spend most of their life?",
-    category: "biographical",
-    type: "text_short",
-    source: "seed",
-    priority: 97,
-    isActive: true,
-    tags: ["location"],
+    tags: ["required", "basic", "locations"],
   },
 
   // Relationships

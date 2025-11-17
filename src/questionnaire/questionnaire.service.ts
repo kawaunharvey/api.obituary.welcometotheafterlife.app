@@ -1,8 +1,10 @@
 import { PrismaService } from "@/prisma/prisma.service";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { QuestionGeneratorService } from "../ai/question-generator.service";
+import { LocationParserService } from "../ai/location-parser.service";
 import { SessionCacheService } from "../redis/session-cache.service";
 import type { Prisma } from "@prisma/client";
+import { StartSessionWithBasicsDto } from "./questionnaire.dto";
 
 export interface StartQuestionnaireDto {
   userId?: string;
@@ -13,7 +15,7 @@ export interface StartQuestionnaireDto {
 
 export interface AnswerQuestionDto {
   sessionQuestionId: string;
-  value: Prisma.InputJsonValue;
+  value: unknown;
   textValue?: string;
 }
 
@@ -24,6 +26,7 @@ export class QuestionnaireService {
   constructor(
     private prisma: PrismaService,
     private questionGenerator: QuestionGeneratorService,
+    private locationParser: LocationParserService,
     private sessionCache: SessionCacheService,
   ) {}
 
@@ -133,6 +136,106 @@ export class QuestionnaireService {
       answeredCount: 0,
       completionRate: 0,
       currentQuestion,
+    };
+  }
+
+  /**
+   * Start a new questionnaire session with basic information pre-filled
+   * This replaces the need for name, dob_dod, and location questions
+   */
+  async startSessionWithBasics(dto: StartSessionWithBasicsDto) {
+    this.logger.log(`Starting session with basics for user ${dto.userId}`);
+
+    const maxQuestions = dto.maxQuestions || 7;
+
+    // Parse the locations text using AI
+    this.logger.log(`Parsing locations text: "${dto.keyLocationsText}"`);
+    const parsedLocations = await this.locationParser.parseLocationsText(
+      dto.keyLocationsText,
+      dto.deceasedFullName,
+    );
+
+    this.logger.log(`Successfully parsed ${parsedLocations.length} locations`);
+
+    // Create session with basic information pre-filled
+    const session = await this.prisma.obituarySession.create({
+      data: {
+        userId: dto.userId,
+        memorialId: dto.memorialId,
+        partnerId: dto.partnerId,
+        status: "in_progress",
+        questionnaire: { maxQuestions },
+        deceasedFullName: dto.deceasedFullName,
+        dateOfBirth: new Date(dto.dateOfBirth),
+        dateOfPassing: new Date(dto.dateOfPassing),
+        keyLocations: parsedLocations,
+        totalQuestions: 0,
+        answeredCount: 0,
+        completionRate: 0,
+      },
+    });
+
+    // Create DTO with parsed locations for selecting starter question
+    const dtoWithParsedLocations = {
+      ...dto,
+      keyLocations: parsedLocations,
+    };
+
+    // Select a starter question from the seed questions based on the information provided
+    const starterQuestion = await this.selectStarterQuestion(
+      session.id,
+      dtoWithParsedLocations,
+    );
+
+    if (!starterQuestion) {
+      throw new Error(
+        "Unable to select starter question. Please check seed data.",
+      );
+    }
+
+    // Create the starter question
+    const sessionQuestion = await this.prisma.sessionQuestion.create({
+      data: {
+        sessionId: session.id,
+        questionId: starterQuestion.id,
+        sequence: 1,
+      },
+    });
+
+    // Update session with total questions (initially 1, AI will add more after first answer)
+    await this.prisma.obituarySession.update({
+      where: { id: session.id },
+      data: {
+        totalQuestions: 1,
+      },
+    });
+
+    // Return the starter question
+    const currentQuestion = {
+      sessionQuestionId: sessionQuestion.id,
+      questionId: starterQuestion.id,
+      text: starterQuestion.text,
+      type: starterQuestion.type,
+      category: starterQuestion.category,
+      options: starterQuestion.options,
+      expectedLength: starterQuestion.expectedLength,
+      context: starterQuestion.context,
+      sequence: 1,
+    };
+
+    return {
+      sessionId: session.id,
+      totalQuestions: 1,
+      answeredCount: 0,
+      completionRate: 0,
+      currentQuestion,
+      preFilledInfo: {
+        deceasedFullName: dto.deceasedFullName,
+        dateOfBirth: dto.dateOfBirth,
+        dateOfPassing: dto.dateOfPassing,
+        keyLocations: parsedLocations,
+        originalLocationsText: dto.keyLocationsText,
+      },
     };
   }
 
@@ -248,13 +351,13 @@ export class QuestionnaireService {
         sessionQuestionId: dto.sessionQuestionId,
         questionId: sessionQuestion.questionId,
         userId: userSession?.userId,
-        value: dto.value,
+        value: dto.value as Prisma.InputJsonValue,
         textValue: dto.textValue,
         wordCount,
         status: "complete",
       },
       update: {
-        value: dto.value,
+        value: dto.value as Prisma.InputJsonValue,
         textValue: dto.textValue,
         wordCount,
         status: "complete",
@@ -282,41 +385,90 @@ export class QuestionnaireService {
       where: { sessionId },
     });
 
-    // Get session info to check maxQuestions
+    // Get session info to check maxQuestions and basic info
     const session = await this.prisma.obituarySession.findUnique({
       where: { id: sessionId },
     });
 
     const maxQuestions =
       (session?.questionnaire as { maxQuestions?: number })?.maxQuestions || 7;
-    const aiQuestionsCount = maxQuestions - 5; // 4 initial + final question = 5, rest are AI
 
-    // If this is the 4th answer and we only have 4 questions, generate AI questions
-    if (answeredCount === 4 && totalQuestions === 4) {
-      this.logger.log(
-        `User answered 4 initial questions. Generating ${aiQuestionsCount} AI-based questions...`,
-      );
+    // Check if session was started with basic info (has deceasedFullName)
+    const sessionData = session as {
+      deceasedFullName?: string;
+      dateOfBirth?: Date;
+      dateOfPassing?: Date;
+      keyLocations?: unknown;
+    };
+    const hasBasicInfo = sessionData?.deceasedFullName; // Different logic for sessions with basic info vs traditional questionnaire
+    if (hasBasicInfo) {
+      // For sessions with basic info: Generate AI questions after the first answer
+      const aiQuestionsCount = maxQuestions - 2; // starter + final question = 2, rest are AI
 
-      try {
-        await this.generateAIQuestions(sessionId, aiQuestionsCount);
-
-        // Add the final "anything else" question
-        await this.addFinalQuestion(sessionId);
-
-        // Recount total questions after AI generation
-        totalQuestions = await this.prisma.sessionQuestion.count({
-          where: { sessionId },
-        });
-
+      if (answeredCount === 1 && totalQuestions === 1) {
         this.logger.log(
-          `Successfully generated AI questions. Total questions now: ${totalQuestions}`,
+          `User answered starter question. Generating ${aiQuestionsCount} AI-based questions...`,
+        );
+        this.logger.debug(
+          `Session data for AI generation: ${JSON.stringify(sessionData)}`,
+        );
+        try {
+          await this.generateAIQuestionsFromBasicInfo(
+            sessionId,
+            aiQuestionsCount,
+            sessionData,
+          );
+
+          // Add the final "anything else" question
+          await this.addFinalQuestion(sessionId);
+
+          // Recount total questions after AI generation
+          totalQuestions = await this.prisma.sessionQuestion.count({
+            where: { sessionId },
+          });
+
+          this.logger.log(
+            `Successfully generated AI questions. Total questions now: ${totalQuestions}`,
+          );
+
+          // Invalidate session cache since new questions were added
+          await this.sessionCache.invalidateSessionQuestions(sessionId);
+        } catch (error) {
+          this.logger.error("Failed to generate AI questions:", error);
+          // Continue without failing - user can still progress
+        }
+      }
+    } else {
+      // Original logic for traditional questionnaire flow
+      const aiQuestionsCount = maxQuestions - 5; // 4 initial + final question = 5, rest are AI
+
+      // If this is the 4th answer and we only have 4 questions, generate AI questions
+      if (answeredCount === 4 && totalQuestions === 4) {
+        this.logger.log(
+          `User answered 4 initial questions. Generating ${aiQuestionsCount} AI-based questions...`,
         );
 
-        // Invalidate session cache since new questions were added
-        await this.sessionCache.invalidateSessionQuestions(sessionId);
-      } catch (error) {
-        this.logger.error("Failed to generate AI questions:", error);
-        // Continue without failing - user can still progress
+        try {
+          await this.generateAIQuestions(sessionId, aiQuestionsCount);
+
+          // Add the final "anything else" question
+          await this.addFinalQuestion(sessionId);
+
+          // Recount total questions after AI generation
+          totalQuestions = await this.prisma.sessionQuestion.count({
+            where: { sessionId },
+          });
+
+          this.logger.log(
+            `Successfully generated AI questions. Total questions now: ${totalQuestions}`,
+          );
+
+          // Invalidate session cache since new questions were added
+          await this.sessionCache.invalidateSessionQuestions(sessionId);
+        } catch (error) {
+          this.logger.error("Failed to generate AI questions:", error);
+          // Continue without failing - user can still progress
+        }
       }
     }
 
@@ -536,7 +688,7 @@ export class QuestionnaireService {
         answer: sq.answer
           ? {
               id: sq.answer.id,
-              textValue: sq.answer.textValue,
+              textValue: sq.answer.value ?? sq.answer.textValue,
               wordCount: sq.answer.wordCount,
               answeredAt: sq.answer.answeredAt,
             }
@@ -575,6 +727,93 @@ export class QuestionnaireService {
       keyPhrases: answer.keyPhrases,
       answeredAt: answer.answeredAt,
     }));
+  }
+
+  /**
+   * Generate AI-based questions using basic information and starter answer context
+   * This is specifically for sessions started with basic info
+   */
+  private async generateAIQuestionsFromBasicInfo(
+    sessionId: string,
+    count: number,
+    session: {
+      deceasedFullName?: string;
+      dateOfBirth?: Date;
+      dateOfPassing?: Date;
+      keyLocations?: unknown;
+    },
+  ): Promise<void> {
+    this.logger.log(
+      `Generating ${count} AI questions using basic info for session ${sessionId}`,
+    );
+
+    this.logger.log(`CHECKPOINT 1: Method started successfully`);
+
+    this.logger.log(`About to log session data...`);
+    try {
+      this.logger.log(
+        `Session data for AI generation: ${JSON.stringify(session)}`,
+      );
+    } catch (err) {
+      this.logger.error(`Error stringifying session data: ${err}`);
+      this.logger.log(`Session keys: ${Object.keys(session)}`);
+    }
+
+    // Get the starter answer for context
+    const starterAnswer = await this.prisma.answer.findFirst({
+      where: {
+        sessionQuestion: {
+          sessionId,
+        },
+      },
+      orderBy: {
+        answeredAt: "desc",
+      },
+      include: {
+        question: true,
+      },
+    });
+
+    if (!starterAnswer) {
+      this.logger.warn(
+        `No starter answer found for session ${sessionId}, falling back to basic info only`,
+      );
+    }
+
+    if (
+      !session.deceasedFullName ||
+      !session.dateOfBirth ||
+      !session.dateOfPassing
+    ) {
+      this.logger.error(`Missing basic information for session ${sessionId}`);
+      throw new Error("Session missing required basic information");
+    }
+
+    // Prepare context including basic info and starter answer
+    const basicInfo = {
+      deceasedFullName: session.deceasedFullName,
+      dateOfBirth: session.dateOfBirth,
+      dateOfPassing: session.dateOfPassing,
+      keyLocations:
+        (session.keyLocations as {
+          place: string;
+          context: string;
+          description?: string;
+        }[]) || [],
+      starterAnswer: starterAnswer
+        ? {
+            question: starterAnswer.question.text,
+            answer: String(starterAnswer.textValue || starterAnswer.value),
+          }
+        : null,
+    };
+
+    // Generate questions using the enhanced context
+    await this.questionGenerator.generateQuestionsFromBasicInfo(
+      sessionId,
+      basicInfo,
+      count,
+    );
   }
 
   /**
@@ -640,33 +879,20 @@ export class QuestionnaireService {
       return;
     }
 
-    // Get the person's name from the first answer (name question - sequence 1)
-    const nameAnswer = await this.prisma.answer.findFirst({
-      where: {
-        sessionQuestion: {
-          sessionId,
-          sequence: 1, // First question is always the name
-        },
-      },
+    // Get the person's name from the sessions full name field
+
+    const session = await this.prisma.obituarySession.findUnique({
+      where: { id: sessionId },
     });
-
-    // Extract name from the answer value (could be in textValue or value)
     let personName = "them"; // Default fallback
-
-    if (nameAnswer?.textValue) {
-      personName = nameAnswer.textValue;
-    } else if (nameAnswer?.value && typeof nameAnswer.value === "string") {
-      personName = nameAnswer.value;
-    } else if (nameAnswer?.value && typeof nameAnswer.value === "object") {
-      // If the name question uses a structured format, extract the name
-      const nameObj = nameAnswer.value as Record<string, unknown>;
-      personName =
-        (nameObj.fullName as string) ||
-        (nameObj.name as string) ||
-        (nameObj.firstName as string) ||
-        "them";
+    if (!session?.deceasedFullName) {
+      this.logger.warn(
+        `Session ${sessionId} missing deceased full name, cannot add final question`,
+      );
+      return;
     }
 
+    personName = session.deceasedFullName;
     // Create the final question dynamically with the person's name
     const finalQuestion = await this.prisma.question.create({
       data: {
@@ -700,5 +926,90 @@ export class QuestionnaireService {
     this.logger.log(
       `Added final question for session ${sessionId} with name: ${personName}`,
     );
+  }
+
+  /**
+   * Select an appropriate starter question from the seed questions based on the provided information
+   */
+  private async selectStarterQuestion(
+    sessionId: string,
+    basicInfo: {
+      keyLocations: { place: string; context: string; description?: string }[];
+    },
+  ) {
+    this.logger.log(`Selecting starter question for session ${sessionId}`);
+
+    // Priority order for starter question selection based on locations and other info
+    const locationTypes = basicInfo.keyLocations.map((loc) =>
+      loc.context.toLowerCase(),
+    );
+
+    // If they have multiple significant places, ask about relationships in those places
+    if (basicInfo.keyLocations.length > 2) {
+      const starterQuestion = await this.prisma.question.findFirst({
+        where: {
+          source: "seed",
+          isActive: true,
+          OR: [
+            { text: { contains: "important people", mode: "insensitive" } },
+            { text: { contains: "family", mode: "insensitive" } },
+            { category: "relationships" },
+          ],
+        },
+        orderBy: { priority: "desc" },
+      });
+
+      if (starterQuestion) return starterQuestion;
+    }
+
+    // If they lived somewhere interesting, ask about their life there
+    if (
+      locationTypes.some((type) =>
+        ["lived", "grew up", "worked"].includes(type),
+      )
+    ) {
+      const starterQuestion = await this.prisma.question.findFirst({
+        where: {
+          source: "seed",
+          isActive: true,
+          OR: [
+            {
+              text: {
+                contains: "spend most of their life",
+                mode: "insensitive",
+              },
+            },
+            { text: { contains: "where", mode: "insensitive" } },
+            { category: "biographical" },
+          ],
+        },
+        orderBy: { priority: "desc" },
+      });
+
+      if (starterQuestion) return starterQuestion;
+    }
+
+    // Default to a general relationship question if no specific match
+    const relationshipQuestion = await this.prisma.question.findFirst({
+      where: {
+        source: "seed",
+        isActive: true,
+        category: "relationships",
+        type: { in: ["text_long", "text_short"] },
+      },
+      orderBy: { priority: "desc" },
+    });
+
+    if (relationshipQuestion) return relationshipQuestion;
+
+    // Ultimate fallback to any active seed question
+    return await this.prisma.question.findFirst({
+      where: {
+        source: "seed",
+        isActive: true,
+        type: { in: ["text_long", "text_short"] },
+      },
+      orderBy: { priority: "desc" },
+    });
   }
 }

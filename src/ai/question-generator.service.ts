@@ -287,4 +287,175 @@ Generate ${maxQuestions} follow-up questions that will help me write a better ob
 
     return true;
   }
+
+  /**
+   * Generate questions based on basic information and starter answer
+   * Used for sessions that start with pre-filled information
+   */
+  async generateQuestionsFromBasicInfo(
+    sessionId: string,
+    basicInfo: {
+      deceasedFullName: string;
+      dateOfBirth: Date;
+      dateOfPassing: Date;
+      keyLocations: { place: string; context: string; description?: string }[];
+      starterAnswer?: {
+        question: string;
+        answer: string;
+      } | null;
+    },
+    maxQuestions = 5,
+  ): Promise<string[]> {
+    this.logger.log(
+      `Generating ${maxQuestions} questions from basic info for session ${sessionId}`,
+    );
+
+    // Build context from basic information
+    const age = Math.floor(
+      (basicInfo.dateOfPassing.getTime() - basicInfo.dateOfBirth.getTime()) /
+        (365.25 * 24 * 60 * 60 * 1000),
+    );
+    const locationContexts = basicInfo.keyLocations
+      .map((loc) => `${loc.context} in ${loc.place}`)
+      .join(", ");
+
+    let contextPrompt = `Based on the following information about ${basicInfo.deceasedFullName}:
+- Born: ${basicInfo.dateOfBirth.toDateString()} (lived to age ${age})
+- Passed away: ${basicInfo.dateOfPassing.toDateString()}
+- Key places: ${locationContexts}`;
+
+    if (basicInfo.starterAnswer) {
+      contextPrompt += `
+- Starter question answered: "${basicInfo.starterAnswer.question}"
+- Their response: "${basicInfo.starterAnswer.answer}"`;
+    }
+
+    const userPrompt = `${contextPrompt}
+
+Return ONLY a JSON object with a "questions" array in this format:
+{
+  "questions": [
+    {
+      "text": "question text here",
+      "type": "text_long",
+      "category": "stories",
+      "context": "optional context about why this question matters"
+    }
+  ]
+}
+
+Generate ${maxQuestions} thoughtful, specific questions for creating a meaningful obituary. Focus on:
+- Personal relationships and family dynamics
+- Life achievements and career highlights
+- Character traits and values they lived by
+- Memorable stories and anecdotes
+- Hobbies, interests, and passions
+- Community involvement and impact on others
+- What made them unique and special
+
+Make questions personal and specific rather than generic. Avoid questions about basic biographical info we already have.
+`;
+    this.logger.debug("User Prompt for basic info questions:", userPrompt);
+
+    try {
+      // ensure system prompt is includes json
+      const hasJSON = userPrompt.includes("json");
+
+      if (!hasJSON) {
+        this.logger.warn(
+          `User prompt does not mention JSON format. This may lead to parsing errors.`,
+        );
+      }
+
+      const response = await this.openai.createChatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              "You are an expert obituary writer helping to create thoughtful, personalized questions. Always respond with valid JSON format as requested.",
+          },
+          { role: "user", content: userPrompt },
+        ],
+        {
+          response_format: { type: "json_object" },
+        },
+      );
+
+      const content = response.choices[0]?.message?.content;
+      if (!content) {
+        throw new Error("No content in OpenAI response");
+      }
+
+      this.logger.debug(`OpenAI Response for basic info questions: ${content}`);
+
+      const parsed = JSON.parse(content);
+      const questions = parsed.questions || parsed; // Handle both array and object with questions
+
+      if (!Array.isArray(questions)) {
+        throw new Error("Response does not contain questions array");
+      }
+
+      const validatedQuestions = questions
+        .map((q) => FollowUpQuestionSchema.safeParse(q))
+        .filter((result) => result.success)
+        .map((result) => result.data as FollowUpQuestion)
+        .filter((q) => this.isValidObituaryQuestion(q.text))
+        .slice(0, maxQuestions);
+
+      this.logger.log(
+        `Generated ${validatedQuestions.length} valid questions from basic info`,
+      );
+
+      // Create and link questions to session
+      const createdQuestions: string[] = [];
+      for (let i = 0; i < validatedQuestions.length; i++) {
+        const question = validatedQuestions[i];
+
+        // Create the AI-generated question
+        const createdQuestion = await this.prisma.question.create({
+          data: {
+            text: question.text,
+            category: question.category as QuestionCategory,
+            type: question.type as QuestionType,
+            source: "ai_generated",
+            context: question.context,
+            isActive: true,
+            priority: 50 - i, // Decreasing priority for order
+          },
+        });
+
+        // Get the next sequence number for this session
+        const lastSessionQuestion = await this.prisma.sessionQuestion.findFirst(
+          {
+            where: { sessionId },
+            orderBy: { sequence: "desc" },
+          },
+        );
+
+        const nextSequence = (lastSessionQuestion?.sequence || 0) + 1;
+
+        // Link to session
+        await this.prisma.sessionQuestion.create({
+          data: {
+            sessionId,
+            questionId: createdQuestion.id,
+            sequence: nextSequence,
+          },
+        });
+
+        createdQuestions.push(createdQuestion.id);
+      }
+
+      this.logger.log(
+        `Successfully created ${createdQuestions.length} AI questions from basic info`,
+      );
+
+      return createdQuestions;
+    } catch (error) {
+      this.logger.error(
+        `Failed to generate questions from basic info: ${error}`,
+      );
+      throw new Error(`Question generation failed: ${error}`);
+    }
+  }
 }

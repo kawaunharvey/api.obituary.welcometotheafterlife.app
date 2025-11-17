@@ -50,6 +50,7 @@ export class DraftController {
     @CurrentUser() user: ClientCredentialsUser,
   ) {
     const draftId = await this.draftGenerator.generateDraft(dto);
+    console.log("Draft ID generated:", draftId);
     const draft = await this.draftGenerator.getDraft(draftId);
 
     return {

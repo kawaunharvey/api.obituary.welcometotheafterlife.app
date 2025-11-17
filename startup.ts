@@ -40,6 +40,7 @@ async function main() {
       serviceUrl: SERVICE_APP_URL,
       serviceSecret: SERVICE_SECRET,
       serviceKey: SERVICE_KEY,
+      scopes: ["obituary:read", "obituary:write"],
     }),
   });
 
@@ -71,6 +72,7 @@ async function main() {
       },
     });
   }
+
   console.info(
     "✅ Seeding complete. API keys added to database. You can now connect to this service",
   );

@@ -66,6 +66,7 @@ enum QuestionType {
   scale // e.g., 1-10 rating
   name // Custom component for full name input
   dob_dod // Date of birth and date of death combined
+  locations // Custom component for multiple locations with context
 }
 
 enum QuestionCategory {
@@ -114,13 +115,22 @@ model ServiceApiKey {
 /// Main Obituary Session
 /// -----------------------------
 model ObituarySession {
-  id               String                @id @default(auto()) @map("_id") @db.ObjectId
-  userId           String?               @db.ObjectId
-  memorialId       String?               @db.ObjectId
-  partnerId        String?               @db.ObjectId
-  status           ObituaryStatus        @default(in_progress)
-  questionnaire    Json
-  derived          Json?
+  id            String         @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String?        @db.ObjectId
+  memorialId    String?        @db.ObjectId
+  fundId        String?        @db.ObjectId // add charity fundraisers from the afterlife
+  eventId       String?        @db.ObjectId // add events from vigil
+  partnerId     String?        @db.ObjectId
+  status        ObituaryStatus @default(in_progress)
+  questionnaire Json
+  derived       Json?
+
+  // Key initial information
+  deceasedFullName String?
+  dateOfBirth      DateTime?
+  dateOfPassing    DateTime?
+  keyLocations     Json? // Will store array of location objects
+
   targetTone       Tone?
   targetLength     Length?
   previewText      String?               @db.String

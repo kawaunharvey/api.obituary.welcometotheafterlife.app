@@ -24,10 +24,9 @@ This service is designed as a microservice in a larger system and includes:
 ## API Endpoints
 
 ### Authentication
-- `GET /auth/me` - Get current client information
-- `GET /auth/scopes` - Get client scopes and permissions
-- `GET /auth/health` - Health check
-- `POST /auth/introspect` - Token introspection (admin only)
+- `POST /auth/service/token` - Exchange service keys for JWT access token
+- `GET /auth/me` - Get current service information
+- `GET /auth/scopes` - Get service scopes and permissions
 
 ### Questionnaire
 - `POST /questionnaire/start` - Start a new questionnaire session
@@ -47,7 +46,37 @@ This service is designed as a microservice in a larger system and includes:
 
 ## Authentication & Authorization
 
-The service uses OAuth2 client credentials flow with the following scopes:
+The service uses service key authentication for server-to-server communication.
+
+### Service Key Authentication
+
+Services authenticate using API keys and secret keys stored in the database. This method provides fine-grained control and automatic key rotation support.
+
+**Authentication Flow:**
+1. Service sends API key and secret key to `/auth/service/token`
+2. System validates credentials using HMAC-SHA256 hashing
+3. Returns a JWT access token valid for 24 hours
+4. Token includes service scopes and environment information
+
+**Example Request:**
+```bash
+curl -X POST http://localhost:3020/auth/service/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "apiKey": "sk_live_abc123...",
+    "secretKey": "secret_abc123..."
+  }'
+```
+
+**Example Response:**
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "Bearer",
+  "expires_in": 86400,
+  "scope": ["draft:read", "draft:write"]
+}
+```
 
 ### Available Scopes
 - `draft:read` - Read access to drafts
@@ -56,10 +85,6 @@ The service uses OAuth2 client credentials flow with the following scopes:
 - `questionnaire:write` - Write/create/update access to questionnaires
 - `*` - Admin/full access
 
-### Legacy Scopes (Backward Compatibility)
-- `obituary:read` - Legacy read access
-- `obituary:write` - Legacy write access
-
 ## Setup
 
 ### Environment Variables
@@ -67,10 +92,8 @@ The service uses OAuth2 client credentials flow with the following scopes:
 Copy `.env.example` to `.env` and configure:
 
 ```bash
-# OAuth2 Configuration
-OAUTH2_JWKS_URI=https://your-oauth-provider.com/.well-known/jwks.json
-OAUTH2_ISSUER=https://your-oauth-provider.com
-OAUTH2_AUDIENCE=obituary-service
+# Service Authentication
+JWT_SECRET=your-jwt-secret-for-signing-tokens
 
 # Database
 DATABASE_URL="your-database-connection-string"
@@ -103,9 +126,12 @@ npm run start:dev
 ### Getting an Access Token
 
 ```bash
-curl -X POST https://your-oauth-provider.com/oauth2/token \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "grant_type=client_credentials&client_id=your-client&client_secret=your-secret&scope=draft:read draft:write questionnaire:read questionnaire:write"
+curl -X POST http://localhost:3020/auth/service/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "apiKey": "sk_live_abc123...",
+    "secretKey": "secret_abc123..."
+  }'
 ```
 
 ### Starting a Questionnaire
@@ -171,11 +197,25 @@ When the service is running, visit:
 
 ## Security
 
-- All endpoints require valid OAuth2 Bearer tokens
-- Tokens are validated against JWKS endpoint
-- Fine-grained scope-based authorization
+### Authentication Security
+- **Service Key Auth**: HMAC-SHA256 hashing for secure credential validation
+- **Key Storage**: API keys hashed and stored in database with metadata
+- **Token Security**: JWT tokens signed with secret, 24-hour expiration
+- **Scope Enforcement**: Fine-grained permission checks on all protected endpoints
+
+### API Security Features
 - Request rate limiting and throttling
 - Input validation and sanitization
+- Structured logging with context
+- Last-used tracking for service keys
+- Environment-based key isolation (live/test)
+
+### Best Practices
+- Rotate service keys regularly
+- Use environment-specific keys (separate keys for development, staging, production)
+- Store secret keys securely (never commit to version control)
+- Monitor token usage and authentication failures
+- Implement proper error handling to avoid information leakage
 
 ## Monitoring
 
@@ -189,7 +229,6 @@ When the service is running, visit:
 Key dependencies include:
 - **NestJS**: Application framework
 - **Passport**: Authentication middleware
-- **jwks-rsa**: JWKS validation
 - **Prisma**: Database ORM
 - **OpenAI**: AI integration
 - **Redis**: Caching

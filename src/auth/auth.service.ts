@@ -26,7 +26,6 @@ export class AuthService {
     serviceKeyAuth: ServiceKeyAuthDto,
   ): Promise<ServiceAuthResponse> {
     const { apiKey, secretKey } = serviceKeyAuth;
-
     try {
       // Generate HMAC hash using secretKey as pepper and apiKey as value
       const hash = this.generateHmacHash(apiKey, secretKey);

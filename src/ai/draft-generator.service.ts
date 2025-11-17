@@ -2,6 +2,7 @@ import { Length, Tone } from "@prisma/client";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { OpenAIService } from "./openai.service";
 import { PrismaService } from "@/prisma";
+import moment from "moment";
 import {
   SessionCacheService,
   SessionCacheEntry,
@@ -77,7 +78,6 @@ export class DraftGeneratorService {
 
     // Determine if paid based on length
     const isPaid = dto.length !== "Short";
-
     // Save draft
     const draft = await this.prisma.obituaryDraft.create({
       data: {
@@ -233,6 +233,9 @@ export class DraftGeneratorService {
    * Get a draft by ID with full details
    */
   async getDraft(draftId: string) {
+    if (!draftId) {
+      throw new NotFoundException("Draft ID is required");
+    }
     const draft = await this.prisma.obituaryDraft.findUnique({
       where: { id: draftId },
       include: {
@@ -257,6 +260,13 @@ export class DraftGeneratorService {
       isPaid: draft.isPaid,
       createdAt: draft.createdAt,
       entitlement: draft.entitlement,
+      fullName: draft.session.deceasedFullName || "",
+      yearOfBirth: Number(
+        moment(draft.session?.dateOfBirth || "").format("YYYY"),
+      ),
+      yearOfPassing: Number(
+        moment(draft.session?.dateOfPassing || "").format("YYYY"),
+      ),
     };
   }
 
