@@ -24,6 +24,9 @@ enum Tone {
   Celebratory
   FaithForward
   Simple
+  Warm
+  Uplifting
+  Sincere
 }
 
 enum Length {
@@ -169,11 +172,13 @@ model ObituaryDraft {
   tone              Tone
   length            Length
   content           String               @db.String
+  caption           ObituaryCaption?     @relation("ObituaryDraftCaption")
   richContent       Json?
   wordCount         Int
   additionalContext String?              @db.String
   isPreview         Boolean              @default(true)
   expiresAt         DateTime?
+  excerpt           String?              @db.String
   isPaid            Boolean              @default(false)
   entitlementId     String?              @db.ObjectId
   createdAt         DateTime             @default(now())
@@ -187,6 +192,16 @@ model ObituaryDraft {
   @@index([userId])
   @@index([createdAt])
   @@index([entitlementId])
+}
+
+model ObituaryCaption {
+  id          String        @id @default(auto()) @map("_id") @db.ObjectId
+  draftId     String        @unique @db.ObjectId
+  captionText String        @db.String
+  createdAt   DateTime      @default(now())
+  draft       ObituaryDraft @relation("ObituaryDraftCaption", fields: [draftId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
 }
 
 /// -----------------------------

@@ -15,6 +15,7 @@ import {
   ApiBearerAuth,
 } from "@nestjs/swagger";
 import { DraftGeneratorService } from "../ai/draft-generator.service";
+import { CaptionGeneratorService } from "../ai/caption-generator.service";
 import { SvcJwtGuard, Scopes, CurrentUser } from "../auth";
 import { ClientCredentialsUser } from "../auth/auth.guard";
 import {
@@ -28,7 +29,10 @@ import {
 @UseGuards(SvcJwtGuard)
 @ApiBearerAuth()
 export class DraftController {
-  constructor(private readonly draftGenerator: DraftGeneratorService) {}
+  constructor(
+    private readonly draftGenerator: DraftGeneratorService,
+    private readonly captionGenerator: CaptionGeneratorService,
+  ) {}
 
   /**
    * POST /draft/generate
@@ -101,7 +105,6 @@ export class DraftController {
   @ApiResponse({ status: 403, description: "Insufficient permissions" })
   @ApiResponse({ status: 404, description: "Draft not found" })
   async getDraft(@Param("draftId") draftId: string) {
-    console.log("Fetching draft with ID:", draftId);
     return await this.draftGenerator.getDraft(draftId);
   }
 
@@ -146,6 +149,48 @@ export class DraftController {
   @ApiResponse({ status: 404, description: "No drafts found for session" })
   async getLatestDraft(@Param("sessionId") sessionId: string) {
     return await this.draftGenerator.getLatestDraft(sessionId);
+  }
+
+  /**
+   * POST /draft/:draftId/captions
+   * Generate short obituary captions for a draft
+   */
+  @Post(":draftId/captions")
+  @HttpCode(HttpStatus.CREATED)
+  @Scopes("draft:write")
+  @ApiOperation({
+    summary: "Generate obituary captions",
+    description:
+      "Create 3 caption variants (short, medium, long) from an existing obituary draft",
+  })
+  @ApiResponse({ status: 201, description: "Captions generated successfully" })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiResponse({ status: 403, description: "Insufficient permissions" })
+  @ApiResponse({ status: 404, description: "Draft not found" })
+  async generateCaptions(@Param("draftId") draftId: string) {
+    const caption = await this.captionGenerator.generateCaptions(draftId);
+
+    return caption;
+  }
+
+  /**
+   * GET /draft/:draftId/captions
+   * Get generated captions for a draft
+   */
+  @Get(":draftId/captions")
+  @Scopes("draft:read")
+  @ApiOperation({
+    summary: "Get draft captions",
+    description: "Retrieve the stored caption variants for a specific draft",
+  })
+  @ApiResponse({ status: 200, description: "Captions retrieved successfully" })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiResponse({ status: 403, description: "Insufficient permissions" })
+  @ApiResponse({ status: 404, description: "Captions not found for draft" })
+  async getCaptions(@Param("draftId") draftId: string) {
+    const caption = await this.captionGenerator.getCaptions(draftId);
+
+    return caption;
   }
 
   /**

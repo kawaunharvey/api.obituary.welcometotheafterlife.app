@@ -61,6 +61,8 @@ This service is designed as a microservice in a larger system and includes:
 - `GET /draft/session/:sessionId` - Get all session drafts
 - `GET /draft/session/:sessionId/latest` - Get latest session draft
 - `POST /draft/estimate-cost` - Estimate generation cost
+- `POST /draft/:draftId/captions` - Generate short/medium/long caption variants for a draft
+- `GET /draft/:draftId/captions` - Retrieve generated caption variants
 
 ## Authentication & Authorization
 
