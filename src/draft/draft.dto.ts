@@ -1,16 +1,15 @@
-import { IsEnum, IsOptional, IsString, IsNotEmpty } from "class-validator";
-import { Tone, Length } from "@prisma/client";
+import { IsOptional, IsString, IsNotEmpty } from "class-validator";
 
 export class GenerateDraftDto {
   @IsNotEmpty()
   @IsString()
   sessionId: string;
 
-  @IsEnum(Tone)
-  tone: Tone;
+  @IsString()
+  tone: string;
 
-  @IsEnum(Length)
-  length: Length;
+  @IsString()
+  length: string;
 }
 
 export class RegenerateDraftDto {
@@ -19,12 +18,12 @@ export class RegenerateDraftDto {
   draftId: string;
 
   @IsOptional()
-  @IsEnum(Tone)
-  tone?: Tone;
+  @IsString()
+  tone?: string;
 
   @IsOptional()
-  @IsEnum(Length)
-  length?: Length;
+  @IsString()
+  length?: string;
 
   @IsOptional()
   @IsString()
@@ -36,6 +35,6 @@ export class EstimateCostDto {
   @IsString()
   sessionId: string;
 
-  @IsEnum(Length)
-  length: Length;
+  @IsString()
+  length: string;
 }

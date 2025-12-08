@@ -27,12 +27,11 @@ export class StartSessionWithBasicsDto {
 
   @IsNotEmpty()
   @IsDateString()
-  dateOfBirth: string;
+  yearOfBirth: number;
 
   @IsNotEmpty()
   @IsDateString()
-  dateOfPassing: string;
-
+  yearOfPassing: number;
   @IsNotEmpty()
   @IsString()
   keyLocationsText: string; // Natural language text about places that shaped their life
@@ -70,6 +69,22 @@ export class StartQuestionnaireDto {
   @IsOptional()
   @Type(() => Number)
   maxQuestions?: number = 7; // Default to 7 questions
+
+  @IsOptional()
+  @IsString()
+  deceasedFullName?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  yearOfBirth?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  yearOfPassing?: number;
+
+  @IsOptional()
+  @IsString()
+  keyLocationsText?: string; // Natural language text about places that shaped their life
 }
 
 export class AnswerQuestionDto {
@@ -99,4 +114,16 @@ export class GenerateFollowUpDto {
   @IsOptional()
   @Type(() => Number)
   maxQuestions?: number = 3;
+}
+
+export class SubmitAdditionalContextDto {
+  @IsNotEmpty()
+  @IsString()
+  additionalContext: string;
+}
+
+export class UpdateKeyLocationsDto {
+  @IsNotEmpty()
+  @IsString()
+  keyLocationsText: string;
 }

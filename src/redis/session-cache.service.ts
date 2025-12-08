@@ -9,6 +9,7 @@ export interface SessionCacheEntry {
   status: string;
   progress: number;
   maxQuestions: number;
+  questionnaire?: unknown; // JSON field for session configuration and additional context
   createdAt: string;
   updatedAt: string;
   sessionQuestions: Array<{

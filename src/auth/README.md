@@ -1,21 +1,16 @@
-# OAuth2 Client Credentials Authentication
+# Service Key Authentication
 
-This service now supports OAuth2 client credentials flow for server-to-server authentication using JWT tokens with JWKS validation.
+This service uses service key authentication for server-to-server API access using JWT tokens.
 
 ## Setup
 
 ### Environment Variables
 
-Copy `.env.example` to `.env` and configure the following variables:
+Configure the following variable in your `.env` file:
 
 ```bash
-# Required for JWT validation
-OAUTH2_JWKS_URI=https://your-oauth-provider.com/.well-known/jwks.json
-OAUTH2_ISSUER=https://your-oauth-provider.com
-OAUTH2_AUDIENCE=obituary-service
-
-# Optional legacy support
-JWT_SECRET=your-jwt-secret-for-legacy-tokens
+# Required for JWT token signing and validation
+JWT_SECRET=your-jwt-secret-key
 ```
 
 ### Dependencies
@@ -25,7 +20,6 @@ The following packages are required and should already be installed:
 - `@nestjs/jwt`
 - `passport`
 - `passport-jwt`
-- `jwks-rsa`
 
 ## Usage
 
@@ -72,25 +66,24 @@ export class ObituaryController {
 }
 ```
 
-### 3. Accessing User Information
+### 3. Accessing Client Information
 
 Access the authenticated client information in controllers:
 
 ```typescript
 import { Controller, Get, Request, UseGuards } from '@nestjs/common';
-import { SvcJwtGuard } from './auth/auth.guard';
-import { ClientCredentialsUser } from './auth/oauth2-client-credentials.strategy';
+import { SvcJwtGuard, CurrentUser } from './auth/auth.guard';
+import { ClientCredentialsUser } from './auth/auth.guard';
 
 @Controller('obituaries')
 export class ObituaryController {
   @Get('my-access')
   @UseGuards(SvcJwtGuard)
-  async getMyAccess(@Request() req: { user: ClientCredentialsUser }) {
-    const client = req.user;
-    console.log('Client ID:', client.clientId);
-    console.log('Scopes:', client.scopes);
-    console.log('Can read:', client.scopes.includes('obituary:read'));
-    console.log('Can write:', client.scopes.includes('obituary:write'));
+  async getMyAccess(@CurrentUser() user: ClientCredentialsUser) {
+    console.log('Client ID:', user.clientId);
+    console.log('Scopes:', user.scopes);
+    console.log('Can read:', user.scopes.includes('obituary:read'));
+    console.log('Can write:', user.scopes.includes('obituary:write'));
   }
 }
 ```
@@ -119,60 +112,67 @@ export class ObituaryController {
 }
 ```
 
-## JWT Token Format
+## Authentication Flow
 
-The service expects JWT tokens with the following payload structure:
+1. **Obtain Access Token**: Call `POST /auth/service/token` with your API key and secret key
+2. **Receive JWT Token**: Service validates credentials and returns a JWT access token
+3. **Use Token**: Include the token in the `Authorization: Bearer <token>` header for API requests
+
+### Token Payload Structure
+
+The service issues JWT tokens with the following payload:
 
 ```json
 {
-  "sub": "client-subject-id",
-  "aud": "obituary-service",
-  "iss": "https://your-oauth-provider.com",
-  "client_id": "your-client-id",
-  "scope": "obituary:read obituary:write",
-  "exp": 1234567890,
-  "iat": 1234567890,
-  "gty": "client_credentials"
-}
-```
-
+  "sub": "product-id",
+  "type": "service",
+  "scopes": ["draft:read", "draft:write"],
+  "environment": "production",
+  "prefix": "sk_prod_",
 ## Available Scopes
 
-- `obituary:read` - Read access to obituaries
-- `obituary:write` - Write/create/update access to obituaries
+- `draft:read` - Read access to drafts
+- `draft:write` - Write/create/update access to drafts
+- `questionnaire:read` - Read access to questionnaires
+- `questionnaire:write` - Write/create/update access to questionnaires
 - `*` - Admin/full access (grants all permissions)
 
 ## API Endpoints
 
 The auth module provides these endpoints:
 
+- `POST /auth/service/token` - Exchange API key + secret key for JWT token
 - `GET /auth/me` - Get current client information
 - `GET /auth/scopes` - Get client scopes and permissions
-- `GET /auth/health` - Health check
-- `POST /auth/introspect` - Token introspection (admin only)
-
 ## Example Client Request
 
 ```bash
-# Get access token from your OAuth2 provider
-curl -X POST https://your-oauth-provider.com/oauth2/token \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "grant_type=client_credentials&client_id=your-client-id&client_secret=your-secret&scope=obituary:read obituary:write"
+# Step 1: Get access token using your service keys
+curl -X POST https://obituary-service.com/auth/service/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "apiKey": "your-api-key",
+    "secretKey": "your-secret-key"
+  }'
 
-# Use the token to access the service
-curl -X GET https://obituary-service.com/obituaries \
+# Response:
+# {
+#   "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+#   "token_type": "Bearer",
+#   "expires_in": 86400,
+#   "scope": ["draft:read", "draft:write"]
+# }
+
+# Step 2: Use the token to access protected endpoints
+curl -X GET https://obituary-service.com/questionnaire/session-id \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
 ```
 
-## Migration from Legacy Auth
-
-The service maintains backward compatibility with legacy JWT tokens through the `svc-jwt` strategy. To fully migrate:
-
-1. Update clients to use OAuth2 client credentials flow
-2. Test with the new authentication system
-3. Remove the legacy JWT strategy when all clients are migrated
-
 ## Troubleshooting
+
+1. **401 Unauthorized**: Check that your token is valid and not expired (24 hour expiration)
+2. **403 Insufficient permissions**: Verify that your service has the required scopes in the database
+3. **Invalid credentials**: Ensure your API key and secret key match what's stored in the database (HMAC hash validation)
 
 1. **401 Unauthorized**: Check that your token is valid and not expired
 2. **403 Insufficient permissions**: Verify that your client has the required scopes

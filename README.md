@@ -10,6 +10,24 @@ A NestJS-based microservice for managing obituary questionnaires and generating 
 - **Scope-based Authorization**: Fine-grained permissions for different operations
 - **Swagger Documentation**: Complete API documentation with examples
 
+## Billing Service Integration
+
+The service now ships with a dedicated `BillingClientModule` that authenticates
+against the internal Billing Service and exposes a simple helper for creating
+payments/Stripe checkout sessions from any Nest provider. Configure the
+following environment variables so the client can mint service tokens and send
+requests on behalf of your tenant:
+
+- `BILLING_SERVICE_BASE_URL` – Root URL for the billing API (e.g. `https://billing.local`)
+- `BILLING_SERVICE_API_KEY` – API key issued by the billing team for this service
+- `BILLING_SERVICE_SECRET_KEY` – Secret used to HMAC the API key
+- `BILLING_SERVICE_TENANT_ID` – Tenant identifier forwarded as `x-tenant-id`
+
+Once configured, inject `BillingClientService` anywhere in the application and
+call `createPayment` with the desired amount/currency/metadata. The client will
+handle token caching, retries on expired credentials, and returns Stripe's
+`clientSecret` plus the billing `paymentId` for downstream reconciliation.
+
 ## Architecture
 
 This service is designed as a microservice in a larger system and includes:

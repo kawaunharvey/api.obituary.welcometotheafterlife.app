@@ -50,7 +50,6 @@ export class DraftController {
     @CurrentUser() user: ClientCredentialsUser,
   ) {
     const draftId = await this.draftGenerator.generateDraft(dto);
-    console.log("Draft ID generated:", draftId);
     const draft = await this.draftGenerator.getDraft(draftId);
 
     return {
@@ -102,6 +101,7 @@ export class DraftController {
   @ApiResponse({ status: 403, description: "Insufficient permissions" })
   @ApiResponse({ status: 404, description: "Draft not found" })
   async getDraft(@Param("draftId") draftId: string) {
+    console.log("Fetching draft with ID:", draftId);
     return await this.draftGenerator.getDraft(draftId);
   }
 

@@ -27,14 +27,6 @@ export const EnvSchema = z.object({
   GPT4O_MINI_INPUT_COST_PER_1M: z.coerce.number().default(0.15),
   GPT4O_MINI_OUTPUT_COST_PER_1M: z.coerce.number().default(0.6),
 
-  // --- Google Cloud (optional, for future use) ---
-  GCP_PROJECT_ID: z.string().optional(),
-  GCP_SERVICE_ACCOUNT_EMAIL: z.string().optional(),
-  GCP_PRIVATE_KEY: z
-    .string()
-    .optional()
-    .transform((key) => key?.replace(/\\n/g, "\n")),
-
   // --- External Services ---
   AFTERLIFE_SERVICE_API_KEY: z.string().optional(),
 });

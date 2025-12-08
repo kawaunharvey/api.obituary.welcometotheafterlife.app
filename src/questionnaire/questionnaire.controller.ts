@@ -23,6 +23,8 @@ import {
   SkipQuestionDto,
   StartQuestionnaireDto,
   StartSessionWithBasicsDto,
+  SubmitAdditionalContextDto,
+  UpdateKeyLocationsDto,
 } from "./questionnaire.dto";
 import { QuestionnaireService } from "./questionnaire.service";
 
@@ -57,7 +59,6 @@ export class QuestionnaireController {
   async startQuestionnaire(@Body() dto: StartQuestionnaireDto) {
     // Use client ID as fallback user identifier for server-to-server calls
     const userId = dto.userId;
-    console.log("Starting questionnaire for user:", userId);
     return await this.questionnaireService.startQuestionnaire({
       ...dto,
       userId,
@@ -215,5 +216,71 @@ export class QuestionnaireController {
   @Get(":sessionId/answers")
   async getSessionAnswers(@Param("sessionId") sessionId: string) {
     return await this.questionnaireService.getSessionAnswers(sessionId);
+  }
+
+  /**
+   * POST /questionnaire/:sessionId/additional-context
+   * Submit additional context at the end of the session
+   * This is an end-session call that stores anything else the user wants to share
+   */
+  @Post(":sessionId/additional-context")
+  @HttpCode(HttpStatus.OK)
+  @Scopes("questionnaire:write")
+  @ApiOperation({
+    summary: "Submit additional context",
+    description:
+      "Submit additional context at the end of the questionnaire session. This is used to capture any final information the user wants to include.",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Additional context saved successfully",
+  })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiResponse({ status: 403, description: "Insufficient permissions" })
+  @ApiResponse({ status: 404, description: "Session not found" })
+  async submitAdditionalContext(
+    @Param("sessionId") sessionId: string,
+    @Body() dto: SubmitAdditionalContextDto,
+  ) {
+    await this.questionnaireService.submitAdditionalContext(
+      sessionId,
+      dto.additionalContext,
+    );
+
+    return {
+      message: "Additional context saved successfully",
+      sessionId,
+    };
+  }
+
+  /**
+   * POST /questionnaire/:sessionId/key-locations
+   * Update key locations text for an existing session
+   */
+  @Post(":sessionId/key-locations")
+  @HttpCode(HttpStatus.OK)
+  @Scopes("questionnaire:write")
+  @ApiOperation({
+    summary: "Update key locations",
+    description:
+      "Update key locations text for an existing questionnaire session. Parses and stores structured locations plus raw text.",
+  })
+  @ApiResponse({ status: 200, description: "Key locations updated" })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiResponse({ status: 403, description: "Insufficient permissions" })
+  @ApiResponse({ status: 404, description: "Session not found" })
+  async updateKeyLocations(
+    @Param("sessionId") sessionId: string,
+    @Body() dto: UpdateKeyLocationsDto,
+  ) {
+    const result = await this.questionnaireService.updateKeyLocations(
+      sessionId,
+      dto.keyLocationsText,
+    );
+
+    return {
+      message: "Key locations updated",
+      ...result,
+    };
   }
 }

@@ -11,6 +11,10 @@ export interface StartQuestionnaireDto {
   memorialId?: string;
   partnerId?: string;
   maxQuestions?: number; // Default: 7
+  deceasedFullName?: string;
+  yearOfBirth?: number;
+  yearOfPassing?: number;
+  keyLocationsText?: string;
 }
 
 export interface AnswerQuestionDto {
@@ -38,6 +42,23 @@ export class QuestionnaireService {
 
     const maxQuestions = dto.maxQuestions || 7; // Default to 7 questions
 
+    // Parse locations if provided so we can persist both structured and raw text
+    let parsedLocations: {
+      place: string;
+      context: string;
+      description?: string;
+    }[] = [];
+    if (dto.keyLocationsText) {
+      this.logger.log(`Parsing locations text: "${dto.keyLocationsText}"`);
+      parsedLocations = await this.locationParser.parseLocationsText(
+        dto.keyLocationsText,
+        dto.deceasedFullName ?? "",
+      );
+      this.logger.log(
+        `Successfully parsed ${parsedLocations.length} locations`,
+      );
+    }
+
     // Create session
     const session = await this.prisma.obituarySession.create({
       data: {
@@ -45,7 +66,15 @@ export class QuestionnaireService {
         memorialId: dto.memorialId,
         partnerId: dto.partnerId,
         status: "in_progress",
-        questionnaire: { maxQuestions }, // Store maxQuestions in questionnaire JSON
+        questionnaire: {
+          maxQuestions,
+          originalLocationsText: dto.keyLocationsText,
+        }, // Store maxQuestions and raw locations in questionnaire JSON
+        deceasedFullName: dto.deceasedFullName,
+        yearOfBirth: dto.yearOfBirth,
+        yearOfPassing: dto.yearOfPassing,
+        keyLocationsText: dto.keyLocationsText,
+        keyLocations: parsedLocations,
         totalQuestions: 0,
         answeredCount: 0,
         completionRate: 0,
@@ -164,10 +193,14 @@ export class QuestionnaireService {
         memorialId: dto.memorialId,
         partnerId: dto.partnerId,
         status: "in_progress",
-        questionnaire: { maxQuestions },
+        questionnaire: {
+          maxQuestions,
+          originalLocationsText: dto.keyLocationsText,
+        },
         deceasedFullName: dto.deceasedFullName,
-        dateOfBirth: new Date(dto.dateOfBirth),
-        dateOfPassing: new Date(dto.dateOfPassing),
+        yearOfBirth: dto.yearOfBirth,
+        yearOfPassing: dto.yearOfPassing,
+        keyLocationsText: dto.keyLocationsText,
         keyLocations: parsedLocations,
         totalQuestions: 0,
         answeredCount: 0,
@@ -231,8 +264,8 @@ export class QuestionnaireService {
       currentQuestion,
       preFilledInfo: {
         deceasedFullName: dto.deceasedFullName,
-        dateOfBirth: dto.dateOfBirth,
-        dateOfPassing: dto.dateOfPassing,
+        yearOfBirth: dto.yearOfBirth,
+        yearOfPassing: dto.yearOfPassing,
         keyLocations: parsedLocations,
         originalLocationsText: dto.keyLocationsText,
       },
@@ -265,11 +298,23 @@ export class QuestionnaireService {
       `Cache miss for current question in session ${sessionId}, querying database`,
     );
 
-    const sessionQuestion = await this.prisma.sessionQuestion.findFirst({
+    // Debug: log all session questions
+    const allQuestions = await this.prisma.sessionQuestion.findMany({
+      where: { sessionId },
+      orderBy: { sequence: "asc" },
+      select: {
+        id: true,
+        sequence: true,
+        wasAnswered: true,
+        skippedAt: true,
+      },
+    });
+    this.logger.debug(`All session questions: ${JSON.stringify(allQuestions)}`);
+
+    // Fetch and filter in-memory to avoid any unexpected query issues
+    const pendingQuestions = await this.prisma.sessionQuestion.findMany({
       where: {
         sessionId,
-        wasAnswered: false,
-        skippedAt: null,
       },
       orderBy: {
         sequence: "asc",
@@ -279,7 +324,14 @@ export class QuestionnaireService {
       },
     });
 
+    const sessionQuestion = pendingQuestions.find(
+      (q) => q.wasAnswered === false && q.skippedAt === null,
+    );
+
     if (!sessionQuestion) {
+      this.logger.debug(
+        `No unanswered questions found after in-memory filtering. Query: wasAnswered=false, skippedAt=null`,
+      );
       return null;
     }
 
@@ -398,6 +450,8 @@ export class QuestionnaireService {
       deceasedFullName?: string;
       dateOfBirth?: Date;
       dateOfPassing?: Date;
+      yearOfBirth?: number;
+      yearOfPassing?: number;
       keyLocations?: unknown;
     };
     const hasBasicInfo = sessionData?.deceasedFullName; // Different logic for sessions with basic info vs traditional questionnaire
@@ -418,9 +472,6 @@ export class QuestionnaireService {
             aiQuestionsCount,
             sessionData,
           );
-
-          // Add the final "anything else" question
-          await this.addFinalQuestion(sessionId);
 
           // Recount total questions after AI generation
           totalQuestions = await this.prisma.sessionQuestion.count({
@@ -450,9 +501,6 @@ export class QuestionnaireService {
 
         try {
           await this.generateAIQuestions(sessionId, aiQuestionsCount);
-
-          // Add the final "anything else" question
-          await this.addFinalQuestion(sessionId);
 
           // Recount total questions after AI generation
           totalQuestions = await this.prisma.sessionQuestion.count({
@@ -573,18 +621,19 @@ export class QuestionnaireService {
         });
 
         if (lastAnswer) {
-          // Check if the skipped question was the final question
-          const isFinalQuestion =
-            sessionQuestion.question.text.includes("anything else");
+          // Generate a new AI question to replace the skipped one
+          const lastAnswer = await this.prisma.answer.findFirst({
+            where: {
+              sessionQuestion: {
+                sessionId,
+              },
+            },
+            orderBy: {
+              answeredAt: "desc",
+            },
+          });
 
-          if (isFinalQuestion) {
-            // If final question was skipped, add it back at the end
-            this.logger.log(
-              "Final question was skipped, adding it back at the end",
-            );
-            await this.addFinalQuestion(sessionId);
-          } else {
-            // Generate a new AI question to replace the skipped one
+          if (lastAnswer) {
             await this.questionGenerator.generateFollowUpQuestions(
               lastAnswer.id,
               1,
@@ -597,26 +646,7 @@ export class QuestionnaireService {
       }
     } else if (totalQuestions >= maxQuestions && skippedCount > 0) {
       // If we're at max questions and a question was skipped,
-      // check if we need to ensure the final question is present
-      const finalQuestionExists = await this.prisma.sessionQuestion.findFirst({
-        where: {
-          sessionId,
-          question: {
-            text: { contains: "anything else", mode: "insensitive" },
-          },
-        },
-      });
-
-      if (!finalQuestionExists && answeredCount >= 4) {
-        this.logger.log(
-          "Ensuring final question is present after skip at max questions",
-        );
-        try {
-          await this.addFinalQuestion(sessionId);
-        } catch (error) {
-          this.logger.error("Failed to add final question:", error);
-        }
-      }
+      // No longer adding final question dynamically
     }
 
     // Update session
@@ -677,6 +707,7 @@ export class QuestionnaireService {
       completionRate: session.completionRate,
       startedAt: session.startedAt,
       lastActiveAt: session.lastActiveAt,
+      questionnaire: session.questionnaire,
       questions: session.sessionQuestions.map((sq) => ({
         sessionQuestionId: sq.id,
         text: sq.question.text,
@@ -740,6 +771,8 @@ export class QuestionnaireService {
       deceasedFullName?: string;
       dateOfBirth?: Date;
       dateOfPassing?: Date;
+      yearOfBirth?: number;
+      yearOfPassing?: number;
       keyLocations?: unknown;
     },
   ): Promise<void> {
@@ -782,18 +815,25 @@ export class QuestionnaireService {
 
     if (
       !session.deceasedFullName ||
-      !session.dateOfBirth ||
-      !session.dateOfPassing
+      !session.yearOfBirth ||
+      !session.yearOfPassing
     ) {
       this.logger.error(`Missing basic information for session ${sessionId}`);
+      this.logger.error(
+        `Has: deceasedFullName=${!!session.deceasedFullName}, yearOfBirth=${!!session.yearOfBirth}, yearOfPassing=${!!session.yearOfPassing}`,
+      );
       throw new Error("Session missing required basic information");
     }
+
+    // Convert years to Date objects for the AI service
+    const dateOfBirth = new Date(session.yearOfBirth, 0, 1);
+    const dateOfPassing = new Date(session.yearOfPassing, 11, 31);
 
     // Prepare context including basic info and starter answer
     const basicInfo = {
       deceasedFullName: session.deceasedFullName,
-      dateOfBirth: session.dateOfBirth,
-      dateOfPassing: session.dateOfPassing,
+      dateOfBirth: dateOfBirth,
+      dateOfPassing: dateOfPassing,
       keyLocations:
         (session.keyLocations as {
           place: string;
@@ -858,74 +898,90 @@ export class QuestionnaireService {
   }
 
   /**
-   * Add the final "anything else" question with the person's name
-   * This is called after AI questions are generated
+   * Submit additional context at the end of the session
+   * This will be stored in the session and used when generating drafts
    */
-  private async addFinalQuestion(sessionId: string): Promise<void> {
-    // Check if final question already exists in this session
-    const existingFinalQuestion = await this.prisma.sessionQuestion.findFirst({
-      where: {
-        sessionId,
-        question: {
-          text: { contains: "anything else", mode: "insensitive" },
-        },
-      },
-    });
-
-    if (existingFinalQuestion) {
-      this.logger.log(
-        `Final question already exists for session ${sessionId}, skipping`,
-      );
-      return;
-    }
-
-    // Get the person's name from the sessions full name field
+  async submitAdditionalContext(
+    sessionId: string,
+    additionalContext: string,
+  ): Promise<void> {
+    this.logger.log(`Submitting additional context for session ${sessionId}`);
 
     const session = await this.prisma.obituarySession.findUnique({
       where: { id: sessionId },
     });
-    let personName = "them"; // Default fallback
-    if (!session?.deceasedFullName) {
-      this.logger.warn(
-        `Session ${sessionId} missing deceased full name, cannot add final question`,
-      );
-      return;
+
+    if (!session) {
+      throw new NotFoundException("Session not found");
     }
 
-    personName = session.deceasedFullName;
-    // Create the final question dynamically with the person's name
-    const finalQuestion = await this.prisma.question.create({
+    // Store additional context in the questionnaire JSON field
+    const updatedQuestionnaire = {
+      ...(session.questionnaire as object),
+      additionalContext,
+    };
+
+    await this.prisma.obituarySession.update({
+      where: { id: sessionId },
       data: {
-        text: `Is there anything else you'd like to share about ${personName}?`,
-        category: "stories",
-        type: "text_long",
-        source: "ai_generated", // Mark as AI generated since it's dynamic
-        priority: 1, // Lowest priority - always last
-        isActive: true,
-        expectedLength: 200,
+        questionnaire: updatedQuestionnaire as any,
+        additionalContext,
+        lastActiveAt: new Date(),
       },
     });
 
-    // Get the next sequence number
-    const lastSessionQuestion = await this.prisma.sessionQuestion.findFirst({
-      where: { sessionId },
-      orderBy: { sequence: "desc" },
+    // Invalidate session cache
+    await this.sessionCache.invalidateSession(sessionId);
+
+    this.logger.log(`Additional context saved for session ${sessionId}`);
+  }
+
+  /**
+   * Update key locations for an existing session using raw text
+   */
+  async updateKeyLocations(sessionId: string, keyLocationsText: string) {
+    this.logger.log(`Updating key locations for session ${sessionId}`);
+
+    const session = await this.prisma.obituarySession.findUnique({
+      where: { id: sessionId },
     });
 
-    const nextSequence = (lastSessionQuestion?.sequence || 0) + 1;
+    if (!session) {
+      throw new NotFoundException("Session not found");
+    }
 
-    // Add it as the last question in the session
-    await this.prisma.sessionQuestion.create({
+    const parsedLocations = await this.locationParser.parseLocationsText(
+      keyLocationsText,
+      (session.questionnaire as any)?.deceasedFullName ??
+        session.deceasedFullName ??
+        "",
+    );
+
+    const updatedQuestionnaire = {
+      ...(session.questionnaire as object),
+      originalLocationsText: keyLocationsText,
+    };
+
+    await this.prisma.obituarySession.update({
+      where: { id: sessionId },
       data: {
-        sessionId,
-        questionId: finalQuestion.id,
-        sequence: nextSequence,
+        keyLocationsText,
+        keyLocations: parsedLocations,
+        questionnaire: updatedQuestionnaire as any,
+        lastActiveAt: new Date(),
       },
     });
+
+    await this.sessionCache.invalidateSession(sessionId);
 
     this.logger.log(
-      `Added final question for session ${sessionId} with name: ${personName}`,
+      `Key locations updated for session ${sessionId} (${parsedLocations.length} parsed)`,
     );
+
+    return {
+      sessionId,
+      locationsCount: parsedLocations.length,
+    };
   }
 
   /**

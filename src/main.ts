@@ -2,8 +2,9 @@ import { NestFactory } from "@nestjs/core";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { json, raw } from "body-parser";
 import cookieParser from "cookie-parser";
-import { Logger } from "nestjs-pino";
+import { Logger as PinoLogger } from "nestjs-pino";
 import { AppModule } from "./app.module";
+import pkg from "../package.json";
 
 const PORT = process.env.PORT || 3020;
 
@@ -18,7 +19,7 @@ async function bootstrap() {
     .setDescription(
       "The API for obituary draft generation and questionnaire management",
     )
-    .setVersion("1.0")
+    .setVersion(pkg.version)
     .addBearerAuth(
       {
         type: "http",
@@ -36,7 +37,7 @@ async function bootstrap() {
 
   app.use(json());
   app.use(cookieParser()); // must come before
-  app.useLogger(app.get(Logger));
+  app.useLogger(app.get(PinoLogger));
 
   const origin: (string | RegExp)[] = ["*"];
   if (process.env.NODE_ENV === "development") origin.push(/localhost/);
@@ -47,8 +48,15 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
   app.getHttpAdapter().getInstance().disable("x-powered-by");
-  await app.listen(PORT, () =>
-    console.log(`Server is running on http://localhost:${PORT}`),
-  );
+
+  await app.listen(PORT);
+
+  const logger = app.get(PinoLogger);
+  logger.log(`🚀 Obituary service is running on port ${PORT}`);
+  logger.log(`📊 Health check: http://localhost:${PORT}/health`);
 }
-bootstrap();
+
+bootstrap().catch((error) => {
+  console.error("❌ Failed to start obituary service:", error);
+  process.exit(1);
+});

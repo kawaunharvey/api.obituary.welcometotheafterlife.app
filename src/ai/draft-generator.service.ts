@@ -2,7 +2,6 @@ import { Length, Tone } from "@prisma/client";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { OpenAIService } from "./openai.service";
 import { PrismaService } from "@/prisma";
-import moment from "moment";
 import {
   SessionCacheService,
   SessionCacheEntry,
@@ -10,16 +9,47 @@ import {
 
 export interface GenerateDraftDto {
   sessionId: string;
-  tone: Tone;
-  length: Length;
+  tone: string;
+  length: string;
 }
 
 export interface RegenerateDraftDto {
   draftId: string;
-  tone?: Tone;
-  length?: Length;
+  tone?: string;
+  length?: string;
   customInstructions?: string;
 }
+
+const toneMap: Record<string, Tone> = {
+  RESPECTFUL: "Traditional",
+  TRADITIONAL: "Traditional",
+  WARM: "Simple",
+  MODERN: "Simple",
+  CELEBRATORY: "Celebratory",
+  FAITHFORWARD: "FaithForward",
+  FAITH_FORWARD: "FaithForward",
+  SIMPLE: "Simple",
+};
+
+const lengthMap: Record<string, Length> = {
+  SHORT: "Short",
+  STANDARD: "Standard",
+  MEDIUM: "Standard",
+  LONG: "Full",
+  FULL: "Full",
+};
+
+const normalizeTone = (value?: string | Tone): Tone => {
+  if (!value) return "Traditional";
+  const key = value.toString().toUpperCase();
+  return toneMap[key] ?? "Traditional";
+};
+
+const normalizeLength = (value?: string | Length): Length => {
+  if (!value) return "Standard";
+  const key = value.toString().toUpperCase();
+  return lengthMap[key] ?? "Standard";
+};
 
 @Injectable()
 export class DraftGeneratorService {
@@ -31,12 +61,57 @@ export class DraftGeneratorService {
     private sessionCache: SessionCacheService,
   ) {}
 
+  private sanitizePlaceholders(content: string, fullName?: string) {
+    if (!content) return content;
+    const safeFullName = fullName?.trim();
+    const firstName = safeFullName?.split(/\s+/)[0];
+    const lastName = safeFullName?.split(/\s+/).slice(-1)[0];
+
+    let cleaned = content;
+    if (lastName) {
+      cleaned = cleaned.replace(/\[last\s*name\]/gi, lastName);
+    }
+    if (firstName || safeFullName) {
+      cleaned = cleaned.replace(
+        /\[first\s*name\]/gi,
+        firstName || safeFullName!,
+      );
+    }
+    if (safeFullName) {
+      // Fallback: replace any other [something name] tokens with the full name
+      cleaned = cleaned.replace(/\[[^\]]*name[^\]]*\]/gi, safeFullName);
+    }
+    // Remove any remaining bracketed placeholders
+    cleaned = cleaned.replace(/\[[^\]]+\]/g, safeFullName || "").trim();
+
+    // If a full name is provided but not present, replace the first capitalized name-like phrase or prepend
+    if (safeFullName) {
+      const hasFullName = new RegExp(
+        `\\b${safeFullName.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}\\b`,
+        "i",
+      ).test(cleaned);
+
+      if (!hasFullName) {
+        const replaced = cleaned.replace(
+          /\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/, // naive name pattern
+          safeFullName,
+        );
+
+        cleaned =
+          replaced === cleaned ? `${safeFullName} ${cleaned}` : replaced;
+      }
+    }
+    return cleaned;
+  }
+
   /**
    * Generate an obituary draft from session answers
    */
   async generateDraft(dto: GenerateDraftDto): Promise<string> {
+    const tone = normalizeTone(dto.tone);
+    const length = normalizeLength(dto.length);
     this.logger.log(
-      `Generating draft for session ${dto.sessionId} with tone: ${dto.tone}, length: ${dto.length}`,
+      `Generating draft for session ${dto.sessionId} with tone: ${tone}, length: ${length}`,
     );
 
     // Get session with caching
@@ -60,8 +135,28 @@ export class DraftGeneratorService {
       throw new Error("No answers found for this session");
     }
 
+    // Extract additional context from session
+    const additionalContext = (
+      session.questionnaire as { additionalContext?: string }
+    )?.additionalContext;
+
     // Build prompts
-    const systemPrompt = this.buildSystemPrompt(dto.tone, dto.length);
+    const fullName =
+      (session as { deceasedFullName?: string }).deceasedFullName ??
+      (
+        session.questionnaire as {
+          deceasedFullName?: string;
+          fullName?: string;
+        }
+      )?.deceasedFullName ??
+      (session.questionnaire as { fullName?: string })?.fullName;
+
+    const systemPrompt = this.buildSystemPrompt(
+      tone,
+      length,
+      undefined,
+      fullName,
+    );
     const userPrompt = this.buildUserPrompt(answeredQuestions);
 
     // Generate draft using OpenAI
@@ -73,22 +168,27 @@ export class DraftGeneratorService {
     const content = response.choices[0].message.content!;
     const wordCount = content.split(/\s+/).length;
 
+    const cleanedContent = this.sanitizePlaceholders(content, fullName);
+
     // Get next version number
     const version = await this.getNextVersion(dto.sessionId);
 
     // Determine if paid based on length
-    const isPaid = dto.length !== "Short";
-    // Save draft
+    const isPaid = length !== "Short";
+    // Save draft with additional context
     const draft = await this.prisma.obituaryDraft.create({
       data: {
         sessionId: dto.sessionId,
         userId: session?.userId || null,
         version,
-        tone: dto.tone,
-        length: dto.length,
-        content,
+        tone,
+        length,
+        content: cleanedContent,
         wordCount,
+        additionalContext: additionalContext || null,
         isPaid,
+        isPreview: true,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });
 
@@ -114,9 +214,9 @@ export class DraftGeneratorService {
       where: { id: dto.sessionId },
       data: {
         status: "generated",
-        targetTone: dto.tone,
-        targetLength: dto.length,
-        previewText: content.substring(0, 200),
+        targetTone: tone,
+        targetLength: length,
+        previewText: cleanedContent.substring(0, 200),
         previewWordCount: wordCount,
       },
     });
@@ -158,8 +258,8 @@ export class DraftGeneratorService {
     }
 
     // Use new parameters or fall back to original
-    const tone = dto.tone || originalDraft.tone;
-    const length = dto.length || originalDraft.length;
+    const tone = normalizeTone(dto.tone || originalDraft.tone);
+    const length = normalizeLength(dto.length || originalDraft.length);
 
     // Get answered questions
     const answeredQuestions = originalDraft.session.sessionQuestions
@@ -171,11 +271,30 @@ export class DraftGeneratorService {
         type: sq.question.type,
       }));
 
+    // Extract additional context from session
+    const additionalContext = (
+      originalDraft.session.questionnaire as { additionalContext?: string }
+    )?.additionalContext;
+
     // Build prompts with custom instructions if provided
+    const fullName =
+      originalDraft.session.deceasedFullName ??
+      (
+        originalDraft.session.questionnaire as
+          | { deceasedFullName?: string; fullName?: string }
+          | undefined
+      )?.deceasedFullName ??
+      (
+        originalDraft.session.questionnaire as
+          | { deceasedFullName?: string; fullName?: string }
+          | undefined
+      )?.fullName;
+
     const systemPrompt = this.buildSystemPrompt(
       tone,
       length,
       dto.customInstructions,
+      fullName,
     );
     const userPrompt = this.buildUserPrompt(answeredQuestions);
 
@@ -191,7 +310,7 @@ export class DraftGeneratorService {
     // Get next version
     const version = await this.getNextVersion(originalDraft.sessionId);
 
-    // Create new draft
+    // Create new draft with additional context
     const newDraft = await this.prisma.obituaryDraft.create({
       data: {
         sessionId: originalDraft.sessionId,
@@ -199,9 +318,12 @@ export class DraftGeneratorService {
         version,
         tone,
         length,
-        content,
+        content: this.sanitizePlaceholders(content, fullName ?? undefined),
         wordCount,
+        additionalContext: additionalContext || null,
         isPaid: length !== "Short",
+        isPreview: true,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });
 
@@ -261,12 +383,8 @@ export class DraftGeneratorService {
       createdAt: draft.createdAt,
       entitlement: draft.entitlement,
       fullName: draft.session.deceasedFullName || "",
-      yearOfBirth: Number(
-        moment(draft.session?.dateOfBirth || "").format("YYYY"),
-      ),
-      yearOfPassing: Number(
-        moment(draft.session?.dateOfPassing || "").format("YYYY"),
-      ),
+      yearOfBirth: draft.session.yearOfBirth,
+      yearOfPassing: draft.session.yearOfPassing,
     };
   }
 
@@ -320,6 +438,7 @@ export class DraftGeneratorService {
     tone: Tone,
     length: Length,
     customInstructions?: string,
+    fullName?: string,
   ): string {
     const toneDescriptions = {
       Traditional:
@@ -340,6 +459,10 @@ export class DraftGeneratorService {
 
     let prompt = `You are a professional obituary writer specializing in creating meaningful, heartfelt tributes that honor the deceased with authenticity and care.
 
+  NAME USAGE:
+  - Use the deceased's full name exactly as provided${fullName ? `: "${fullName}"` : ""}.
+  - Do NOT invent, change, or embellish the name. If no name is provided, refer to the person generically (e.g., "they" or "this person") rather than fabricating a name.
+
 TONE: ${toneDescriptions[tone]}
 TARGET LENGTH: ${lengthTargets[length]}
 
@@ -352,8 +475,6 @@ STRUCTURE GUIDELINES:
 6. Passions & Interests: Hobbies, causes, what brought them joy
 7. Legacy: Impact on others, what they'll be remembered for
 8. Survivors: List immediate family members who survive them
-9. Service Information: Memorial details, if provided
-10. Memorial Donations: Preferred charities or causes, if mentioned
 
 WRITING GUIDELINES:
 - Write in third person past tense
@@ -373,6 +494,9 @@ CRITICAL - HANDLING MISSING INFORMATION:
 - If ages, specific dates, or other details are unknown, write around them naturally
 - Focus on the information that IS provided and craft a complete, polished obituary without gaps or placeholders
 - The obituary should read as a finished piece, not a draft with blanks to fill in`;
+
+    // App handles services and donations separately
+    prompt += `\n\nDO NOT include memorial service details or donation/charity requests; those are managed in the app.`;
 
     if (customInstructions) {
       prompt += `\n\nADDITIONAL INSTRUCTIONS:\n${customInstructions}`;
@@ -409,13 +533,12 @@ CRITICAL - HANDLING MISSING INFORMATION:
     let prompt = "Here is the information gathered about the deceased:\n\n";
 
     // Present answers in a structured way
-    Object.entries(grouped).forEach(([category, categoryAnswers]) => {
+    for (const [category, categoryAnswers] of Object.entries(grouped)) {
       prompt += `## ${category.toUpperCase()}\n`;
-      categoryAnswers.forEach((a, i) => {
-        prompt += `${i + 1}. ${a.question}\n   Answer: ${a.answer}\n\n`;
-      });
-      prompt += "\n";
-    });
+      for (const [i, a] of categoryAnswers.entries()) {
+        prompt += `${i + 1}. ${a.question}\n- Answer: ${a.answer}\n\n`;
+      }
+    }
 
     return prompt;
   }
@@ -497,6 +620,7 @@ CRITICAL - HANDLING MISSING INFORMATION:
       status: String(sessionData.status || "active"),
       progress: 0, // Default progress
       maxQuestions: 7, // Default max questions
+      questionnaire: sessionData.questionnaire,
       createdAt: sessionData.createdAt
         ? new Date(sessionData.createdAt as string).toISOString()
         : new Date().toISOString(),
@@ -535,7 +659,8 @@ CRITICAL - HANDLING MISSING INFORMATION:
     };
   }
 
-  async estimateCost(sessionId: string, length: Length): Promise<number> {
+  async estimateCost(sessionId: string, lengthInput: string): Promise<number> {
+    const length = normalizeLength(lengthInput);
     // Try cache first for session data
     let session = await this.sessionCache.getSession(sessionId);
 
@@ -570,17 +695,15 @@ CRITICAL - HANDLING MISSING INFORMATION:
         0,
       );
 
-    const lengthMultipliers = {
-      Short: 1,
-      Standard: 2,
-      Full: 3,
+    const lengthWordTargets: Record<Length, number> = {
+      Short: 225,
+      Standard: 500,
+      Full: 900,
     };
 
     // Estimate tokens (rough: 1.3 words per token)
     const estimatedInputTokens = Math.ceil(answerWords * 1.3 + 500); // +500 for system prompt
-    const estimatedOutputTokens =
-      Math.ceil((Number.parseInt(length.replace(/[^0-9]/g, "")) || 250) * 1.3) *
-      lengthMultipliers[length];
+    const estimatedOutputTokens = Math.ceil(lengthWordTargets[length] * 1.3);
 
     return this.openai.calculateCost(
       estimatedInputTokens,

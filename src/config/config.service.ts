@@ -51,16 +51,4 @@ export class ConfigService {
       token: this.env.UPSTASH_REDIS_REST_TOKEN,
     };
   }
-
-  /** Convenience: Google Cloud credentials (if configured) */
-  getGoogleCredentials() {
-    if (!this.env.GCP_SERVICE_ACCOUNT_EMAIL || !this.env.GCP_PRIVATE_KEY) {
-      return null;
-    }
-
-    return {
-      client_email: this.env.GCP_SERVICE_ACCOUNT_EMAIL,
-      private_key: this.env.GCP_PRIVATE_KEY,
-    };
-  }
 }

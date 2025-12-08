@@ -126,10 +126,12 @@ model ObituarySession {
   derived       Json?
 
   // Key initial information
-  deceasedFullName String?
-  dateOfBirth      DateTime?
-  dateOfPassing    DateTime?
-  keyLocations     Json? // Will store array of location objects
+  deceasedFullName  String?
+  yearOfBirth       Int?
+  yearOfPassing     Int?
+  keyLocations      Json? // Will store array of location objects
+  keyLocationsText  String? // Original user input before processing
+  additionalContext String? @db.String
 
   targetTone       Tone?
   targetLength     Length?
@@ -160,23 +162,26 @@ model ObituarySession {
 /// Obituary Drafts
 /// -----------------------------
 model ObituaryDraft {
-  id            String               @id @default(auto()) @map("_id") @db.ObjectId
-  sessionId     String               @db.ObjectId
-  userId        String?              @db.ObjectId
-  version       Int                  @default(1)
-  tone          Tone
-  length        Length
-  content       String               @db.String
-  richContent   Json?
-  wordCount     Int
-  isPaid        Boolean              @default(false)
-  entitlementId String?              @db.ObjectId
-  createdAt     DateTime             @default(now())
-  session       ObituarySession      @relation("SessionToDrafts", fields: [sessionId], references: [id], onDelete: Cascade)
-  entitlement   Entitlement?         @relation("EntitlementToDrafts", fields: [entitlementId], references: [id])
-  exports       Export[]             @relation("DraftToExports")
-  promptLogs    PromptLog[]          @relation("DraftToPromptLogs")
-  publication   MemorialPublication? @relation("DraftToPublication")
+  id                String               @id @default(auto()) @map("_id") @db.ObjectId
+  sessionId         String               @db.ObjectId
+  userId            String?              @db.ObjectId
+  version           Int                  @default(1)
+  tone              Tone
+  length            Length
+  content           String               @db.String
+  richContent       Json?
+  wordCount         Int
+  additionalContext String?              @db.String
+  isPreview         Boolean              @default(true)
+  expiresAt         DateTime?
+  isPaid            Boolean              @default(false)
+  entitlementId     String?              @db.ObjectId
+  createdAt         DateTime             @default(now())
+  session           ObituarySession      @relation("SessionToDrafts", fields: [sessionId], references: [id], onDelete: Cascade)
+  entitlement       Entitlement?         @relation("EntitlementToDrafts", fields: [entitlementId], references: [id])
+  exports           Export[]             @relation("DraftToExports")
+  promptLogs        PromptLog[]          @relation("DraftToPromptLogs")
+  publication       MemorialPublication? @relation("DraftToPublication")
 
   @@unique([sessionId, version])
   @@index([userId])
