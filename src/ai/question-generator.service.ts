@@ -73,6 +73,7 @@ Rules:
 - Avoid yes/no questions unless they lead to deeper exploration
 - Keep questions conversational and natural
 - Each question should dig deeper into the story being told
+- Only use information explicitly provided by the user in this session; ignore any outside knowledge or public facts about the person's name (for example, do NOT assume professions, fame, or sports careers unless the user said so)
 
 IMPORTANT - DO NOT generate:
 - Meta questions (e.g., "Are you sure?", "Do you want to continue?", "Would you like to skip?")
@@ -80,12 +81,14 @@ IMPORTANT - DO NOT generate:
 - Confirmation questions (e.g., "Should we move on?", "Are you ready?")
 - Questions about the questionnaire process itself
 - Questions that don't directly relate to the deceased person's life, story, or legacy
+- Questions that rely on celebrity/public figure knowledge that has not been mentioned by the user
 
 ONLY generate questions that:
 - Ask about the person's life, memories, personality, or relationships
 - Explore specific stories, events, or characteristics
 - Help paint a fuller picture of who they were
 - Would appear naturally in an obituary or memorial
+- Are grounded solely in the details already shared by the user
 
 Return ONLY a JSON object with a "questions" array in this format:
 {
@@ -372,7 +375,7 @@ Make questions personal and specific rather than generic. Avoid questions about 
           {
             role: "system",
             content:
-              "You are an expert obituary writer helping to create thoughtful, personalized questions. Always respond with valid JSON format as requested.",
+              "You are an expert obituary writer helping to create thoughtful, personalized questions. Only use details explicitly provided in this session; ignore any outside knowledge about names or public figures. Always respond with valid JSON format as requested.",
           },
           { role: "user", content: userPrompt },
         ],
